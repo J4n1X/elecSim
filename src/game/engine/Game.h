@@ -87,8 +87,14 @@ class Game {
   void HandleInput();
   void HandleResize(const sf::Vector2u& newSize);
   void Update();
-  void Render();  
+  /**
+   * @brief Pauses and resets the simulation, then redraws every tile so the
+   * display matches the reset state.
+   */
+  void StopSimulation();
+  void Render();
   void RenderStatusWindow();
+  void RenderSimulationError();
   void Shutdown();
   /**
    * @brief Aligns a world position to the nearest grid position.
@@ -167,6 +173,7 @@ class Game {
   float tps = 8.f;  // Ticks per second for simulation
   float lastTickElapsedTime = 0.f;  // Time elapsed since last tick
   ElecSim::Grid::SimulationResult lastSimulationResult = {};  // Result of the last simulation
+  std::string simulationError;  // Why the simulation was stopped; empty if it wasn't
 
   // Tile manipulation
   bool selectionActive = false;

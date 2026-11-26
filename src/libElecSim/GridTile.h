@@ -1,6 +1,7 @@
 #pragma once
 
 #include <array>
+#include <queue>
 #include <string>
 #include <vector>
 
@@ -68,7 +69,7 @@ class GridTile {
    * @param signal The incoming signal to process
    * @return Vector of output signal events
    */
-  virtual std::vector<SignalEvent> ProcessSignal(const SignalEvent& signal) = 0;
+  virtual SignalList ProcessSignal(const SignalEvent& signal) = 0;
   
   /**
    * @brief Handle user interaction with the tile.
@@ -179,6 +180,38 @@ class LogicTile : public GridTile {
         "Preprocessing is not supported for a Logic Tile of type {}",
         TileTypeToString(GetTileType())));
   }
+};
+
+/**
+ * @class TickContext
+ * @brief Collects what a single Grid::Simulate() tick produces.
+ *
+ * Grid owns the storage. Whatever processes a signal writes straight into it,
+ * instead of returning vectors that Grid would then walk a second time.
+ */
+class TickContext {
+ public:
+  TickContext(std::vector<GridTile*>& touchedTiles,
+              std::queue<UpdateEvent>& updateQueue, int tick) noexcept
+      : touched(touchedTiles), queue(updateQueue), currentTick(tick) {}
+
+  /// Records that a tile may have changed this tick. Deduplicated via the
+  /// tile's dirty bit, which Grid clears once the tick is done.
+  void MarkAffected(GridTile* tile) {
+    if (tile->GetDirtyThisTick()) return;
+    tile->SetDirtyThisTick(true);
+    touched.push_back(tile);
+  }
+
+  /// Queues a signal for a target that is already known to accept it.
+  void Emit(GridTile* target, const SignalEvent& event) {
+    queue.emplace(target, event, currentTick);
+  }
+
+ private:
+  std::vector<GridTile*>& touched;
+  std::queue<UpdateEvent>& queue;
+  int currentTick;
 };
 
 }  // namespace ElecSim

@@ -400,9 +400,11 @@ void Game::HandleInput() {
 
   // Space starts or pauses the simulation
   if (keysPressed[Key::Space]) {
-    paused = !paused;
     if (paused) {
-      grid.ResetSimulation();
+      paused = false;
+      simulationError.clear();
+    } else {
+      StopSimulation();
     }
   }
 
@@ -652,14 +654,29 @@ void Game::Update() {
   // Simulation step
   while (!paused && lastTickElapsedTime >= (1.f / tps)) {
     lastTickElapsedTime -= (1.f / tps);
-    lastSimulationResult = grid.Simulate();
+    try {
+      lastSimulationResult = grid.Simulate();
+    } catch (const std::exception& e) {
+      // Most likely Grid::Simulate's cycle check. Stop the simulation and tell
+      // the user instead of letting the exception kill the game.
+      simulationError = e.what();
+      StopSimulation();
+      break;
+    }
     // Update the visual state of tiles that changed in the simulation
     for (const auto& change : lastSimulationResult.affectedTiles) {
-      if (auto tile = grid.GetTile(change.pos)) {
-        chunkManager.SetTile(tile->get(), textureAtlas);
-      }
+      chunkManager.SetTile(change.tile, textureAtlas);
     }
   }
+}
+
+void Game::StopSimulation() {
+  paused = true;
+  grid.ResetSimulation();
+  // ResetSimulation puts every tile back to its default state, but chunks are
+  // only redrawn for tiles a tick touched. Without this, tiles that were
+  // active stay drawn as active.
+  InitChunks();
 }
 
 void Game::Render() {
@@ -717,6 +734,7 @@ void Game::Render() {
   }
 
   RenderStatusWindow();
+  RenderSimulationError();
 
   // Render the unsaved changes dialog if visible
   unsavedChangesDialog.Render();
@@ -845,5 +863,21 @@ void Game::RenderStatusWindow() {
   ImGui::End();
 }
 
+void Game::RenderSimulationError() {
+  if (simulationError.empty()) return;
+
+  const ImVec2 displaySize = ImGui::GetIO().DisplaySize;
+  ImGui::SetNextWindowPos(ImVec2(displaySize.x * 0.5f, displaySize.y * 0.5f),
+                          ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
+  // Zero height lets ImGui fit the wrapped text.
+  ImGui::SetNextWindowSize(ImVec2(420.f, 0.f), ImGuiCond_Appearing);
+
+  bool open = true;
+  if (ImGui::Begin("Simulation stopped", &open, ImGuiWindowFlags_NoCollapse)) {
+    ImGui::TextWrapped("%s", simulationError.c_str());
+  }
+  ImGui::End();
+  if (!open) simulationError.clear();
+}
 
 }  // namespace Engine

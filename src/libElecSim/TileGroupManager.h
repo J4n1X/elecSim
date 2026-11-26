@@ -15,39 +15,48 @@ namespace ElecSim {
 // returning a shared pointer to a special SimObject that will only have one
 // available function - ProcessSignal.
 
-struct TileGroupProcessResult {
-  std::vector<SignalEvent> newSignals;  // New signals to be processed
-  std::vector<TileStateChange> affectedTiles;  // Tiles that were affected by the signal
-};
-
 class SimulationObject {
  public:
   virtual ~SimulationObject() = default;
-  // This function will be called when the simulation is running.
-  // It should return a vector of new signal events to be processed.
-  virtual TileGroupProcessResult ProcessSignal(const SignalEvent& signal) = 0;
+  // Called when a signal arrives at this object while the simulation runs.
+  // Updates tile states, marks every tile it touched as affected and emits
+  // the resulting signals, all through the tick context.
+  virtual void ProcessSignal(const SignalEvent& signal, TickContext& ctx) = 0;
   virtual std::string GetObjectInfo() const = 0;
 };
 
 class TileGroupManager {
  private:
+  // This is a map of all tiles, keyed by their position.
+  // The value is a shared pointer to the tile.
+  using TileMap = ankerl::unordered_dense::map<vi2d, std::shared_ptr<GridTile>,
+                                               PositionHash>;
+
   class SimulationTile : public SimulationObject {
    public:
     std::shared_ptr<GridTile> tile;
+    // receivers[dir] is the neighbour in that direction if it accepts input
+    // from this tile, nullptr otherwise. Resolved once here so the hot path
+    // never looks tiles up by position.
+    std::array<GridTile*, static_cast<int>(Direction::Count)> receivers{};
 
-    explicit SimulationTile(std::shared_ptr<GridTile> t) : tile(std::move(t)) {}
+    SimulationTile(std::shared_ptr<GridTile> t, const TileMap& tiles);
     std::string GetObjectInfo() const final {
       std::string info = "SimulationTile:\n  ";
       info += tile->GetTileInformation();
       return info;
     }
-    TileGroupProcessResult ProcessSignal(const SignalEvent& signal) final {
-      // Process the signal using the tile's ProcessSignal method
+    void ProcessSignal(const SignalEvent& signal, TickContext& ctx) final {
       auto newSignals = tile->ProcessSignal(signal);
-      auto affectedTiles = std::vector<TileStateChange>{
-          TileStateChange{tile->GetPos(), tile->GetActivation()}};
-      return TileGroupProcessResult{std::move(newSignals),
-                                    std::move(affectedTiles)};
+      ctx.MarkAffected(tile.get());
+      // Tiles always emit from their own position, so the target is simply
+      // the neighbour on the side the signal leaves through.
+      for (const auto& newSignal : newSignals) {
+        const auto outDir = FlipDirection(newSignal.fromDirection);
+        if (auto* target = receivers[static_cast<std::size_t>(outDir)]) {
+          ctx.Emit(target, newSignal);
+        }
+      }
     }
   };
 
@@ -59,26 +68,32 @@ class TileGroupManager {
     };
 
    private:
+    // Precomputed per output, so a pulse through the group needs no lookups.
+    struct ResolvedOutput {
+      GridTile* target;
+      GridTile* inputter;
+      vi2d inputterPos;
+      Direction direction;  // From the inputter to the target.
+      bool accepts;         // Whether the target can receive from that side.
+    };
+
+    // The shared_ptrs keep the tiles alive; the raw copies are what the hot
+    // path iterates.
     std::shared_ptr<GridTile> inputTile;
     std::vector<std::shared_ptr<GridTile>> inbetweenTiles;
     std::vector<OutputTile> outputTiles;
+    std::vector<GridTile*> inbetween;
+    std::vector<ResolvedOutput> outputs;
 
    public:
     explicit SimulationGroup(std::shared_ptr<GridTile> input,
-                             std::vector<std::shared_ptr<GridTile>> inbetween,
-                             std::vector<OutputTile> output)
-        : inputTile(std::move(input)),
-          inbetweenTiles(std::move(inbetween)),
-          outputTiles(std::move(output)) {}
+                             std::vector<std::shared_ptr<GridTile>> pathTiles,
+                             std::vector<OutputTile> outputList);
     std::string GetObjectInfo() const final;
-    TileGroupProcessResult ProcessSignal(const SignalEvent& signal) final;
+    void ProcessSignal(const SignalEvent& signal, TickContext& ctx) final;
   };
 
  private:
-  // This is a map of all tiles, keyed by their position.
-  // The value is a shared pointer to the tile.
-  using TileMap = ankerl::unordered_dense::map<vi2d, std::shared_ptr<GridTile>,
-                                               PositionHash>;
   using SimObjMap =
       ankerl::unordered_dense::map<vi2d, std::shared_ptr<SimulationObject>,
                                    PositionHash>;
@@ -125,7 +140,7 @@ class TileGroupManager {
       const ankerl::unordered_dense::segmented_set<std::shared_ptr<GridTile>>&
           globalVisited) const;
   void CreateSimulationObject(
-      const std::shared_ptr<GridTile>& inputTile,
+      const std::shared_ptr<GridTile>& inputTile, const TileMap& tiles,
       std::vector<std::shared_ptr<GridTile>> pathTiles,
       std::vector<SimulationGroup::OutputTile> outputTiles);
   void CoverRemainingTiles(

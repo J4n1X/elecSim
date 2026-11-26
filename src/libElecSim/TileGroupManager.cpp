@@ -9,39 +9,63 @@ namespace ElecSim {
 
 #ifdef SIM_PREPROCESSING
 
-// Processes the signal of a group. This yields a vector of new signals by
-// only simulating the input tile and simply cycling the state of the tiles
-// inbetween the start and end.
-TileGroupProcessResult TileGroupManager::SimulationGroup::ProcessSignal(
-    const SignalEvent& signal) {
-  std::vector<TileStateChange> affectedTiles;
-  auto newSignals = inputTile->ProcessSignal(signal);
-  if (newSignals.empty()) {
-    return {};  // No new signals produced
+TileGroupManager::SimulationTile::SimulationTile(std::shared_ptr<GridTile> t,
+                                                const TileMap& tiles)
+    : tile(std::move(t)) {
+  for (const auto dir : AllDirections) {
+    auto it = tiles.find(TranslatePosition(tile->GetPos(), dir));
+    if (it != tiles.end() && it->second->CanReceiveFrom(FlipDirection(dir))) {
+      receivers[static_cast<std::size_t>(dir)] = it->second.get();
+    }
   }
-  affectedTiles.push_back(
-      TileStateChange{inputTile->GetPos(), inputTile->GetActivation()});
+}
+
+TileGroupManager::SimulationGroup::SimulationGroup(
+    std::shared_ptr<GridTile> input,
+    std::vector<std::shared_ptr<GridTile>> pathTiles,
+    std::vector<OutputTile> outputList)
+    : inputTile(std::move(input)),
+      inbetweenTiles(std::move(pathTiles)),
+      outputTiles(std::move(outputList)) {
+  inbetween.reserve(inbetweenTiles.size());
+  for (const auto& tile : inbetweenTiles) inbetween.push_back(tile.get());
+
+  outputs.reserve(outputTiles.size());
+  for (const auto& output : outputTiles) {
+    const Direction dir = DirectionFromVectors(output.inputterTile->GetPos(),
+                                               output.tile->GetPos());
+    outputs.push_back(ResolvedOutput{
+        output.tile.get(), output.inputterTile.get(),
+        output.inputterTile->GetPos(), dir,
+        output.tile->CanReceiveFrom(FlipDirection(dir))});
+  }
+}
+
+// Processes the signal of a group by only simulating the input tile and simply
+// cycling the state of the tiles inbetween the start and end.
+void TileGroupManager::SimulationGroup::ProcessSignal(const SignalEvent& signal,
+                                                      TickContext& ctx) {
+  if (inputTile->ProcessSignal(signal).empty()) {
+    return;  // No new signals produced
+  }
+  ctx.MarkAffected(inputTile.get());
 
   // Cycle the activation state of all inbetween tiles
-  for (const auto& tile : inbetweenTiles) {
-    tile->SetActivation(inputTile->GetActivation());
-    affectedTiles.push_back(
-        TileStateChange{tile->GetPos(), tile->GetActivation()});
+  const bool active = inputTile->GetActivation();
+  for (GridTile* tile : inbetween) {
+    tile->SetActivation(active);
+    ctx.MarkAffected(tile);
   }
 
   // Now, apply updates to the output tiles
-  std::vector<SignalEvent> outputSignals;
-  for (const auto& output : outputTiles) {
-    Direction outputDir = DirectionFromVectors(output.inputterTile->GetPos(),
-                                               output.tile->GetPos());
-    auto signalEvent = SignalEvent(output.inputterTile->GetPos(), outputDir,
-                                   output.inputterTile->GetActivation());
-    affectedTiles.push_back(
-        TileStateChange{output.tile->GetPos(), output.tile->GetActivation()});
-    outputSignals.push_back(signalEvent);
+  for (const auto& output : outputs) {
+    ctx.MarkAffected(output.target);
+    if (output.accepts) {
+      ctx.Emit(output.target,
+               SignalEvent(output.inputterPos, output.direction,
+                           output.inputter->GetActivation()));
+    }
   }
-  return TileGroupProcessResult{
-      std::move(outputSignals), std::move(affectedTiles)};
 }
 
 std::string TileGroupManager::SimulationGroup::GetObjectInfo() const {
@@ -257,13 +281,13 @@ TileGroupManager::PathTraceResult TileGroupManager::TraceDeterministicPath(
 }
 
 void TileGroupManager::CreateSimulationObject(
-    const std::shared_ptr<GridTile>& inputTile,
+    const std::shared_ptr<GridTile>& inputTile, const TileMap& tiles,
     std::vector<std::shared_ptr<GridTile>> pathTiles,
     std::vector<SimulationGroup::OutputTile> outputTiles) {
   if (pathTiles.empty() && outputTiles.empty()) {
     // Single tile with no deterministic path - create a SimulationTile
     auto [it, inserted] = simulationObjects.emplace(
-        inputTile->GetPos(), std::make_unique<SimulationTile>(inputTile));
+        inputTile->GetPos(), std::make_unique<SimulationTile>(inputTile, tiles));
     if (inserted) inputTile->SetCachedSimObject(it->second.get());
     DebugPrint("Tile at {} has no deterministic path, creating single tile simulation.",
                inputTile->GetPos());
@@ -297,7 +321,7 @@ void TileGroupManager::CoverRemainingTiles(
       // This tile wasn't processed in any group - create a single tile
       // simulation object
       auto [it, inserted] =
-          simulationObjects.emplace(pos, std::make_unique<SimulationTile>(tile));
+          simulationObjects.emplace(pos, std::make_unique<SimulationTile>(tile, tiles));
       tile->SetCachedSimObject(it->second.get());
       globalVisited.insert(tile);
     }
@@ -346,7 +370,7 @@ void TileGroupManager::PreprocessTiles(const TileMap& tiles) {
     }
 
     // Create appropriate simulation object
-    CreateSimulationObject(inputTile, std::move(pathResult.pathTiles),
+    CreateSimulationObject(inputTile, tiles, std::move(pathResult.pathTiles),
                            std::move(pathResult.outputTiles));
   }
 

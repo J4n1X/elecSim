@@ -16,7 +16,7 @@ WireGridTile::WireGridTile(vi2d newPos, Direction newFacing)
   inputStates.fill(false);
 }
 
-std::vector<SignalEvent> WireGridTile::ProcessSignal(
+SignalList WireGridTile::ProcessSignal(
     const SignalEvent& signal) {
   inputStates[signal.fromDirection] = signal.isActive;
 
@@ -50,13 +50,13 @@ JunctionGridTile::JunctionGridTile(vi2d newPos, Direction newFacing)
   canReceive[inputDir] = true;
 }
 
-std::vector<SignalEvent> JunctionGridTile::ProcessSignal(
+SignalList JunctionGridTile::ProcessSignal(
     const SignalEvent& signal) {
   if (signal.isActive == activated) [[unlikely]]
     return {};  // Prevent feedback loops
   if (!signal.isActive) {
     activated = false;
-    std::vector<SignalEvent> events;
+    SignalList events;
     for (const auto& dir : AllDirections) {
       if (canOutput[dir]) {
         events.push_back(SignalEvent(pos, dir, false));
@@ -66,7 +66,7 @@ std::vector<SignalEvent> JunctionGridTile::ProcessSignal(
   }
 
   activated = true;
-  std::vector<SignalEvent> events;
+  SignalList events;
   for (auto& dir : AllDirections) {
     if (canOutput[dir] && dir != FlipDirection(facing)) {
       events.push_back(SignalEvent(pos, dir, true));
@@ -99,7 +99,7 @@ EmitterGridTile::EmitterGridTile(vi2d newPos, Direction newFacing)
   }
 }
 
-std::vector<SignalEvent> EmitterGridTile::ProcessSignal(
+SignalList EmitterGridTile::ProcessSignal(
     [[maybe_unused]] const SignalEvent& signal) {
   return {SignalEvent(pos, facing, activated)};
 }
@@ -135,7 +135,7 @@ SemiConductorGridTile::SemiConductorGridTile(vi2d newPos, Direction newFacing)
   inputStates.fill(false);
 }
 
-std::vector<SignalEvent> SemiConductorGridTile::ProcessSignal(
+SignalList SemiConductorGridTile::ProcessSignal(
     const SignalEvent& signal) {
   // Update input states (indexed by world coordinates)
   inputStates[signal.fromDirection] = signal.isActive;
@@ -167,7 +167,7 @@ ButtonGridTile::ButtonGridTile(vi2d newPos, Direction newFacing)
   canOutput[newFacing] = true;
 }
 
-std::vector<SignalEvent> ButtonGridTile::ProcessSignal(
+SignalList ButtonGridTile::ProcessSignal(
     [[maybe_unused]] const SignalEvent& signal) {
   return {SignalEvent(pos, facing, activated)};
 }
@@ -192,7 +192,7 @@ std::vector<SignalEvent> InverterGridTile::Init() {
   return {SignalEvent(pos, FlipDirection(facing), false)};
 }
 
-std::vector<SignalEvent> InverterGridTile::ProcessSignal(
+SignalList InverterGridTile::ProcessSignal(
     const SignalEvent& signal) {
   inputStates[signal.fromDirection] = signal.isActive;
 
@@ -220,7 +220,7 @@ CrossingGridTile::CrossingGridTile(vi2d newPos, Direction newFacing)
   inputStates.fill(false);
 }
 
-std::vector<SignalEvent> CrossingGridTile::ProcessSignal(
+SignalList CrossingGridTile::ProcessSignal(
     const SignalEvent& signal) {
   // Update the input state for the direction the signal came from
   Direction inputDir = signal.fromDirection;

@@ -1,6 +1,8 @@
 #pragma once
 
 #include <array>
+#include <cassert>
+#include <cstdint>
 #include <initializer_list>
 #include <memory>
 #include <tuple>
@@ -41,16 +43,19 @@ struct PositionHash {
   std::size_t operator()(const vi2d& pos) const;
 };
 
+// Forward declaration to avoid circular includes
+class GridTile;
+
 struct TileStateChange {
   vi2d pos;
   bool newState;
+  // The tile itself, so consumers don't have to look it up by position again.
+  // Only valid until the grid is next modified.
+  const GridTile* tile = nullptr;
   bool operator==(const TileStateChange& other) const {
     return pos == other.pos && newState == other.newState;
   }
 };
-
-// Forward declaration to avoid circular includes
-class GridTile;
 
 constexpr const static size_t GRIDTILE_COUNT = 7;  // Number of tile types
 constexpr const int GRIDTILE_BYTESIZE =
@@ -113,14 +118,43 @@ Direction FlipDirection(Direction dir);
 
 struct SignalEvent {
   vi2d sourcePos;
-  Direction fromDirection;
-  bool isActive;
+  Direction fromDirection = Direction::Top;
+  bool isActive = false;
 
+  SignalEvent() = default;
   SignalEvent(vi2d pos, Direction toDirection, bool active);
+};
 
-  // Add a copy constructor to ensure the visitedPositions gets copied
-  SignalEvent(const SignalEvent& other);
-  SignalEvent& operator=(const SignalEvent& other);
+/**
+ * @class SignalList
+ * @brief The signals a tile emits in response to one input.
+ *
+ * A tile has four sides, so it can never emit more than four signals at once.
+ * Storing them inline spares a heap allocation on every tile update.
+ */
+class SignalList {
+ public:
+  static constexpr std::size_t CAPACITY =
+      static_cast<std::size_t>(Direction::Count);
+
+  SignalList() = default;
+  SignalList(std::initializer_list<SignalEvent> signals) {
+    for (const auto& signal : signals) push_back(signal);
+  }
+
+  void push_back(const SignalEvent& signal) {
+    assert(count < CAPACITY && "A tile cannot emit more signals than it has sides");
+    items[count++] = signal;
+  }
+
+  [[nodiscard]] bool empty() const noexcept { return count == 0; }
+  [[nodiscard]] std::size_t size() const noexcept { return count; }
+  [[nodiscard]] const SignalEvent* begin() const noexcept { return items.data(); }
+  [[nodiscard]] const SignalEvent* end() const noexcept { return items.data() + count; }
+
+ private:
+  std::array<SignalEvent, CAPACITY> items;
+  std::uint8_t count = 0;
 };
 
 /**
@@ -128,11 +162,13 @@ struct SignalEvent {
  * @brief Event for the update queue with priority ordering.
  */
 struct UpdateEvent {
-  std::shared_ptr<GridTile> tile;
+  // Non-owning. The Grid owns its tiles, and any edit marks the field dirty,
+  // which clears the queue before the next tick processes it.
+  GridTile* tile;
   SignalEvent event;
   uint32_t updateCycleId;
 
-  UpdateEvent(std::shared_ptr<GridTile> t, const SignalEvent& e, int id);
+  UpdateEvent(GridTile* t, const SignalEvent& e, int id);
 
   bool operator<(const UpdateEvent& other) const;
 };

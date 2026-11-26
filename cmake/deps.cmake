@@ -22,7 +22,8 @@ FetchContent_Declare(
 
 FetchContent_Declare(unordered_dense
   GIT_REPOSITORY https://github.com/martinus/unordered_dense
-  GIT_TAG main
+  # Pinned: v5 removed detail::wyhash, which PositionHash and SignalEdgeHash use.
+  GIT_TAG v4.9.0
   GIT_SHALLOW TRUE
 )
 

@@ -13,7 +13,7 @@ class WireGridTile : public DeterministicTile {
   explicit WireGridTile(vi2d pos = vi2d(0, 0),
                Direction facing = Direction::Top);
 
-  std::vector<SignalEvent> ProcessSignal(const SignalEvent& signal) override;
+  SignalList ProcessSignal(const SignalEvent& signal) override;
   std::vector<SignalEvent> PreprocessSignal(const SignalEvent incomingSignal) override;
   bool IsEmitter() const override { return false; }
   TileType GetTileType() const override { return TileType::Wire; }
@@ -30,7 +30,7 @@ class JunctionGridTile : public DeterministicTile {
   explicit JunctionGridTile(vi2d pos = vi2d(0, 0),
                    Direction facing = Direction::Top);
 
-  std::vector<SignalEvent> ProcessSignal(const SignalEvent& signal) override;
+  SignalList ProcessSignal(const SignalEvent& signal) override;
   std::vector<SignalEvent> PreprocessSignal(const SignalEvent incomingSignal) override;
   bool IsEmitter() const override { return false; }
   TileType GetTileType() const override { return TileType::Junction; }
@@ -45,17 +45,20 @@ class JunctionGridTile : public DeterministicTile {
 class EmitterGridTile : public LogicTile {
  protected:
   bool enabled;
-  static constexpr int EMIT_INTERVAL = 3;
+  // Ticks between toggles. 1 = toggle every tick, which is what the README and
+  // componentTest.probe expect.
+  static constexpr int EMIT_INTERVAL = 1;
   int lastEmitTick;
 
  public:
   explicit EmitterGridTile(vi2d pos = vi2d(0, 0),
                   Direction facing = Direction::Top);
 
-  std::vector<SignalEvent> ProcessSignal(const SignalEvent& signal) override;
+  SignalList ProcessSignal(const SignalEvent& signal) override;
   std::vector<SignalEvent> Interact() override;
   void ResetActivation() override;
   bool ShouldEmit(int currentTick) const;
+  void MarkEmitted(int currentTick) noexcept { lastEmitTick = currentTick; }
 
   bool IsEmitter() const override { return true; }
   TileType GetTileType() const override { return TileType::Emitter; }
@@ -75,7 +78,7 @@ class SemiConductorGridTile : public LogicTile {
   explicit SemiConductorGridTile(vi2d pos = vi2d(0, 0),
                         Direction facing = Direction::Top);
 
-  std::vector<SignalEvent> ProcessSignal(const SignalEvent& signal) override;
+  SignalList ProcessSignal(const SignalEvent& signal) override;
 
   bool IsEmitter() const override { return false; }
   TileType GetTileType() const override { return TileType::SemiConductor; }
@@ -92,7 +95,7 @@ class ButtonGridTile : public LogicTile {
   explicit ButtonGridTile(vi2d pos = vi2d(0, 0),
                  Direction facing = Direction::Top);
 
-  std::vector<SignalEvent> ProcessSignal(const SignalEvent& signal) override;
+  SignalList ProcessSignal(const SignalEvent& signal) override;
   std::vector<SignalEvent> Interact() override;
 
   bool IsEmitter() const override { return false; }
@@ -110,7 +113,7 @@ class InverterGridTile : public LogicTile {
   explicit InverterGridTile(vi2d pos = vi2d(0, 0),
                    Direction facing = Direction::Top);
   std::vector<SignalEvent> Init() override;
-  std::vector<SignalEvent> ProcessSignal(const SignalEvent& signal) override;
+  SignalList ProcessSignal(const SignalEvent& signal) override;
   bool IsEmitter() const override { return false; }
   TileType GetTileType() const override { return TileType::Inverter; }
   
@@ -126,7 +129,7 @@ class CrossingGridTile : public LogicTile {
   explicit CrossingGridTile(vi2d pos = vi2d(0, 0),
                   Direction facing = Direction::Top);
 
-  std::vector<SignalEvent> ProcessSignal(const SignalEvent& signal) override;
+  SignalList ProcessSignal(const SignalEvent& signal) override;
   
   bool IsEmitter() const override { return false; }
   TileType GetTileType() const override { return TileType::Crossing; }

@@ -19,9 +19,8 @@ std::size_t SignalEdgeHash::operator()(const SignalEdge& edge) const {
   return hash(&edge, sizeof(SignalEdge));
 }
 
-void Grid::QueueUpdate(std::shared_ptr<GridTile> tile,
-                       const SignalEvent& event) noexcept {
-  updateQueue.push(UpdateEvent(tile, event, currentTick));
+void Grid::QueueUpdate(GridTile* tile, const SignalEvent& event) {
+  updateQueue.emplace(tile, event, currentTick);
 }
 
 void Grid::ProcessUpdateEvent(const UpdateEvent& updateEvent) {
@@ -31,19 +30,14 @@ void Grid::ProcessUpdateEvent(const UpdateEvent& updateEvent) {
     auto targetPos = TranslatePosition(signal.sourcePos,
                                        FlipDirection(signal.fromDirection));
 
-    // Create signal edge
-    SignalEdge edge{signal.sourcePos, targetPos};
-
     auto targetTileIt = tiles.find(targetPos);
     if (targetTileIt == tiles.end()) continue;
 
     auto& targetTile = targetTileIt->second;
     if (targetTile->CanReceiveFrom(signal.fromDirection)) {
-      currentTickVisitedEdges.insert(edge);
-      // Create a simpler signal event (no visited positions)
-      QueueUpdate(targetTile,
-                  SignalEvent(targetPos, FlipDirection(signal.fromDirection),
-                              signal.isActive));
+      // Forward the signal unchanged, so sourcePos stays the emitting tile,
+      // same as the preprocessed path. Simulate()'s cycle check relies on it.
+      QueueUpdate(targetTile.get(), signal);
     }
   }
 }
@@ -61,16 +55,18 @@ Grid::SimulationResult Grid::Simulate() {
   // Clear edge tracking for this simulation tick
   currentTickVisitedEdges.clear();
 
-  // Dirty bit on the tile dedups affected tiles without hashing; touchedTiles
-  // remembers who to clear it from below, without a second lookup by pos.
-  std::vector<std::shared_ptr<GridTile>> touchedTiles;
-  auto markAffected = [&simResult, &touchedTiles](const std::shared_ptr<GridTile>& tile) {
-    if (tile->GetDirtyThisTick()) return;
-    tile->SetDirtyThisTick(true);
-    simResult.affectedTiles.push_back(
-        TileStateChange{tile->GetPos(), tile->GetActivation()});
-    touchedTiles.push_back(tile);
-  };
+  // The dirty bit on each tile dedups affected tiles without hashing;
+  // touchedTiles remembers whose bit to clear afterwards. Bits are only valid
+  // for this tick, so clear them on every exit, including the cycle-detection
+  // throw below; a leaked bit would hide that tile from every later tick.
+  touchedTiles.clear();
+  struct ClearDirtyBits {
+    std::vector<GridTile*>& tiles;
+    ~ClearDirtyBits() {
+      for (GridTile* tile : tiles) tile->SetDirtyThisTick(false);
+    }
+  } clearDirtyBits{touchedTiles};
+  TickContext ctx(touchedTiles, updateQueue, currentTick);
 
   // Queue updates from emitters first
   for (auto it = emitters.begin(); it != emitters.end();) {
@@ -81,11 +77,12 @@ Grid::SimulationResult Grid::Simulate() {
 
     auto tile = std::dynamic_pointer_cast<EmitterGridTile>(it->lock());
     if (tile && tile->ShouldEmit(currentTick)) {
+      tile->MarkEmitted(currentTick);
       tile->SetActivation(!tile->GetActivation());
       // Now using the simpler SignalEvent constructor
-      QueueUpdate(tile, SignalEvent(tile->GetPos(), tile->GetFacing(),
-                                    tile->GetActivation()));
-      markAffected(tile);
+      QueueUpdate(tile.get(), SignalEvent(tile->GetPos(), tile->GetFacing(),
+                                          tile->GetActivation()));
+      ctx.MarkAffected(tile.get());
     }
     ++it;
   }
@@ -105,11 +102,9 @@ Grid::SimulationResult Grid::Simulate() {
       enableEdgeCheck = true;
     }
 
-    const auto& update = updateQueue.front();
-    if (!update.tile) {
-      updateQueue.pop();
-      continue;
-    }
+    const UpdateEvent update = updateQueue.front();
+    updateQueue.pop();
+    if (!update.tile) continue;
     if (enableEdgeCheck) {
       if (currentTickVisitedEdges.contains(
               SignalEdge{update.tile->GetPos(), update.event.sourcePos})) {
@@ -123,53 +118,37 @@ Grid::SimulationResult Grid::Simulate() {
 
 #ifdef SIM_PREPROCESSING
     if (auto* simObj = update.tile->GetCachedSimObject()) {
-      auto processResult = simObj->ProcessSignal(update.event);
-
-      for (const auto& change : processResult.affectedTiles) {
-        if (auto tileIt = tiles.find(change.pos); tileIt != tiles.end()) {
-          markAffected(tileIt->second);
-        }
-      }
-
-      for (const auto& newSignal : processResult.newSignals) {
-        // Queue the new signal events
-        auto targetPos = TranslatePosition(
-            newSignal.sourcePos, FlipDirection(newSignal.fromDirection));
-        auto targetTileIt = tiles.find(targetPos);
-        if (targetTileIt != tiles.end()) {
-          auto& targetTile = targetTileIt->second;
-          if (targetTile->CanReceiveFrom(newSignal.fromDirection)) {
-            QueueUpdate(targetTile,
-                        SignalEvent(newSignal.sourcePos,
-                                    FlipDirection(newSignal.fromDirection),
-                                    newSignal.isActive));
-          }
-        }
-      }
+      simObj->ProcessSignal(update.event, ctx);
     } else {
       // It's just a single object (probably a logic tile, but not necessarily)
       DebugPrint("Warning: Processing update for unprocessed tile: {}->{}",
                update.tile->GetPos(),
                update.event.isActive ? "Active" : "Inactive");
       ProcessUpdateEvent(update);
-      markAffected(update.tile);
+      ctx.MarkAffected(update.tile);
     }
 
 #else
     ProcessUpdateEvent(update);
-    markAffected(update.tile);
+    ctx.MarkAffected(update.tile);
 #endif
     if (enableEdgeCheck) {
       currentTickVisitedEdges.insert(
           SignalEdge{update.tile->GetPos(), update.event.sourcePos});
     }
-    updateQueue.pop();
     updatesProcessed++;
   }
 
-  // Dirty bits are only valid for this tick.
-  for (const auto& tile : touchedTiles) tile->SetDirtyThisTick(false);
-
+  // Report final states, now that the tick is done with them, and clear the
+  // dirty bits in the same pass. Emptying touchedTiles afterwards leaves the
+  // guard with nothing to do.
+  simResult.affectedTiles.reserve(touchedTiles.size());
+  for (GridTile* tile : touchedTiles) {
+    simResult.affectedTiles.push_back(
+        TileStateChange{tile->GetPos(), tile->GetActivation(), tile});
+    tile->SetDirtyThisTick(false);
+  }
+  touchedTiles.clear();
   simResult.updatesProcessed = updatesProcessed;
   return simResult;
 }
@@ -187,7 +166,7 @@ void Grid::ResetSimulation() {
     auto initState = tile->Init();
     if (initState.empty()) continue;  // No initial state to process
     for (const auto& event : initState) {
-      QueueUpdate(tile, event);
+      QueueUpdate(tile.get(), event);
     }
   }
 #ifdef SIM_PREPROCESSING
@@ -210,7 +189,7 @@ void ElecSim::Grid::SetTile(vi2d pos, std::shared_ptr<GridTile> tile) {
 
 void Grid::InteractWithTile(vi2d pos) noexcept {
   if (std::optional tileOpt = GetTile(pos)) {
-    auto tile = tileOpt.value();
+    GridTile* tile = tileOpt->get();
     auto newSignals = tile->Interact();
     for (const auto& signal : newSignals) {
       QueueUpdate(tile, signal);

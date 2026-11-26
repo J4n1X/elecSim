@@ -67,11 +67,11 @@ The controls are as follows:
 
 Wire: Take inputs from any side but the one it is facing, and forward them in the direction it is facing.
 
-Junction: Take inputs from any side, and spread it in all directions excluding the one where it came from.
+Junction: Take input from the side behind it (opposite its facing), and spread it to the other three sides.
 
 Emitter: While active, keep pulsing. It changes states every tick.
 
-Semiconductor: When activated from the side, it gets primed. Then, an activation from the bottom will cause it to emit a pulse in the direction it's facing.
+Semiconductor: Outputs in the direction it's facing while it is powered from the bottom and from at least one side at the same time. Either input alone does nothing.
 
 Button: Does nothing, unless interacted with, in which case it will pulse once.
 

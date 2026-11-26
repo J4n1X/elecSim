@@ -64,22 +64,8 @@ SignalEvent::SignalEvent(vi2d pos, Direction toDirection, bool active)
       fromDirection(FlipDirection(toDirection)),
       isActive(active) {}
 
-SignalEvent::SignalEvent(const SignalEvent& other)
-    : sourcePos(other.sourcePos),
-      fromDirection(other.fromDirection),
-      isActive(other.isActive) {}
-
-SignalEvent& SignalEvent::operator=(const SignalEvent& other) {
-  if (this != &other) {
-    sourcePos = other.sourcePos;
-    fromDirection = other.fromDirection;
-    isActive = other.isActive;
-  }
-  return *this;
-}
-
 // Implementation of UpdateEvent methods
-UpdateEvent::UpdateEvent(std::shared_ptr<GridTile> t, const SignalEvent& e, int id)
+UpdateEvent::UpdateEvent(GridTile* t, const SignalEvent& e, int id)
     : tile(t), event(e), updateCycleId(id) {}
 
 bool UpdateEvent::operator<(const UpdateEvent& other) const {

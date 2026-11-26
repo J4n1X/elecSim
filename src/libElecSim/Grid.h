@@ -47,6 +47,9 @@ class Grid {
 
   VisitedEdgesSet currentTickVisitedEdges;
   std::queue<UpdateEvent> updateQueue;
+  // Tiles marked affected during the current tick. A member so its capacity
+  // is reused from tick to tick.
+  std::vector<GridTile*> touchedTiles;
 
   void ProcessUpdateEvent(const UpdateEvent& updateEvent);
 
@@ -64,8 +67,11 @@ class Grid {
    * @param tile The tile to update
    * @param event The signal event that triggered the update
    */
-  void QueueUpdate(std::shared_ptr<GridTile> tile,
-                   const SignalEvent& event) noexcept;
+  void QueueUpdate(GridTile* tile, const SignalEvent& event);
+  void QueueUpdate(const std::shared_ptr<GridTile>& tile,
+                   const SignalEvent& event) {
+    QueueUpdate(tile.get(), event);
+  }
   
   /**
    * @brief Runs the simulation until all queued updates are processed.

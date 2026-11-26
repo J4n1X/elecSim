@@ -104,25 +104,21 @@ GridTile& GridTile::operator=(const GridTile& other) {
 void GridTile::SetFacing(Direction newFacing) {
   if (facing == newFacing) [[unlikely]]
     return;  // No change in facing
+
+  // Rotate by the difference between the old and new facing, not by the new
+  // facing itself: the permissions are currently laid out for the old facing.
+  const int steps = static_cast<int>(newFacing) - static_cast<int>(facing);
   facing = newFacing;
 
-  // Store old directions
   // Exclude the input states. They are facing independent.
   // Why? Because a tile can never be rotated while the simulation is running.
-  const auto [oldReceive, oldOutput] = [this] {
-    return std::pair{canReceive, canOutput};
-  }();
+  const TileSideStates oldReceive = canReceive;
+  const TileSideStates oldOutput = canOutput;
 
-  // Rotate permissions by the difference amount
-  for (auto& dir : AllDirections) {
-    Direction newIndex = WorldToTileDirection(dir);
-    // If this direction is invalid, throw.
-    if (newIndex < Direction::Top || newIndex >= Direction::Count)
-        [[unlikely]] {
-      throw std::runtime_error("SetFacing: Invalid direction after rotation");
-    }
-    canReceive[newIndex] = oldReceive[dir];
-    canOutput[newIndex] = oldOutput[dir];
+  for (const auto dir : AllDirections) {
+    const Direction rotated = DirectionRotate(dir, steps);
+    canReceive[rotated] = oldReceive[dir];
+    canOutput[rotated] = oldOutput[dir];
   }
 }
 
